@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import DeliveryQuoteForm from "./DeliveryQuoteForm";
 import * as shippingApi from "../api";
@@ -54,6 +54,7 @@ describe("DeliveryQuoteForm", () => {
             latitude: 10.79,
             longitude: 106.71,
         });
+        quote.expiresAt = new Date(Date.now() + 60_000).toISOString();
         vi.mocked(shippingApi.requestInternalDeliveryQuote).mockResolvedValue(quote);
     });
 
@@ -80,9 +81,11 @@ describe("DeliveryQuoteForm", () => {
         fireEvent.change(screen.getByLabelText("shipping.deliveryAddress"), { target: { value: "12 Main Street, HCMC" } });
         fireEvent.click(await screen.findByText("shipping.locationManualAdjust"));
         await screen.findByRole("button", { name: "Choose destination pin" });
-        fireEvent.click(screen.getByRole("button", { name: "Choose destination pin" }));
-        await waitFor(() => expect(screen.getByLabelText("shipping.deliveryAddress")).toHaveValue("12 Main Street, HCMC"));
-        fireEvent.click(screen.getByRole("button", { name: "shipping.getQuote" }));
+        await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Choose destination pin" })); });
+        expect(screen.getByLabelText("shipping.deliveryAddress")).toHaveValue("12 Main Street, HCMC");
+        const quoteButton = screen.getByRole("button", { name: "shipping.getQuote" });
+        await waitFor(() => expect(quoteButton).toBeEnabled());
+        await act(async () => { fireEvent.click(quoteButton); });
 
         await waitFor(() => expect(shippingApi.requestInternalDeliveryQuote).toHaveBeenCalledWith({
             address: {
@@ -99,7 +102,7 @@ describe("DeliveryQuoteForm", () => {
             cart,
         }, true));
         expect(shippingApi.reverseDeliveryAddressLocation).toHaveBeenCalledWith({ latitude: 10.79, longitude: 106.71, locale: "vi" });
-        expect(container.querySelector(".shipping-quote__result")).toHaveTextContent("shipping.roadDistance");
+        await waitFor(() => expect(container.querySelector(".shipping-quote__result")).toHaveTextContent("shipping.roadDistance"));
         expect(screen.getByRole("status")).toHaveTextContent("shipping.quoteSuccess");
         expect(screen.getByText("4.3 km")).toBeInTheDocument();
         expect(onQuoteChange).toHaveBeenLastCalledWith(quote.address, quote);
