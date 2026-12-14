@@ -74,6 +74,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Trust the disposable MySQL service CA
+        shell: bash
+        env:
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+        run: |
+          set -euo pipefail
+          ca_path="$RUNNER_TEMP/digital-e-ci-mysql-ca.pem"
+          docker cp "$MYSQL_SERVICE_ID:/var/lib/mysql/ca.pem" "$ca_path"
+          test -s "$ca_path"
+          printf 'DB_SSL=true\nDB_SSL_CA_PATH=%s\n' "$ca_path" >> "$GITHUB_ENV"
       - name: Run shared server verifier
         uses: ./.github/actions/package-verify
         with:

@@ -13,6 +13,7 @@ describe.skipIf(!target)("integration: public resource ID migration", () => {
         const connection = await mysql.createConnection({
             host: url.hostname, port: Number(url.port || 3306), user: decodeURIComponent(url.username),
             password: decodeURIComponent(url.password), multipleStatements: true,
+            ...(process.env.DB_SSL_CA_PATH ? { ssl: { ca: readFileSync(process.env.DB_SSL_CA_PATH, "utf8") } } : {}),
         });
         const database = `public_ids_test_${randomBytes(8).toString("hex")}`;
         const tables = ["orders", "support_tickets", "after_sales_requests"];
