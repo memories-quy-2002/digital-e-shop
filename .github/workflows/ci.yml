@@ -74,16 +74,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Trust the disposable MySQL service CA
+      - name: Configure verified TLS for disposable MySQL
         shell: bash
         env:
           MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
         run: |
           set -euo pipefail
-          ca_path="$RUNNER_TEMP/digital-e-ci-mysql-ca.pem"
-          docker cp "$MYSQL_SERVICE_ID:/var/lib/mysql/ca.pem" "$ca_path"
-          test -s "$ca_path"
-          printf 'DB_SSL=true\nDB_SSL_CA_PATH=%s\n' "$ca_path" >> "$GITHUB_ENV"
+          umask 077
+          tls_dir="$(mktemp -d "$RUNNER_TEMP/digital-e-ci-mysql.XXXXXX")"
+          trap 'rm -f "$tls_dir/ca-key.pem" "$tls_dir/server-key.pem" "$tls_dir/server.csr"' EXIT
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -subj /CN=Digital-E-CI-MySQL-CA -addext 'basicConstraints=critical,CA:TRUE' \
+            -keyout "$tls_dir/ca-key.pem" -out "$tls_dir/ca.pem"
+          openssl req -newkey rsa:2048 -nodes -subj /CN=localhost \
+            -keyout "$tls_dir/server-key.pem" -out "$tls_dir/server.csr"
+          printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n' > "$tls_dir/extensions"
+          openssl x509 -req -days 1 -in "$tls_dir/server.csr" \
+            -CA "$tls_dir/ca.pem" -CAkey "$tls_dir/ca-key.pem" -CAcreateserial \
+            -extfile "$tls_dir/extensions" -out "$tls_dir/server-cert.pem"
+          openssl verify -CAfile "$tls_dir/ca.pem" -verify_ip 127.0.0.1 "$tls_dir/server-cert.pem"
+          for name in ca.pem server-cert.pem server-key.pem; do
+            docker cp "$tls_dir/$name" "$MYSQL_SERVICE_ID:/var/lib/mysql/$name"
+          done
+          docker exec --user root "$MYSQL_SERVICE_ID" chown mysql:mysql /var/lib/mysql/ca.pem /var/lib/mysql/server-cert.pem /var/lib/mysql/server-key.pem
+          docker exec "$MYSQL_SERVICE_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "ALTER INSTANCE RELOAD TLS"'
+          printf 'DB_SSL=true\nDB_SSL_CA_PATH=%s\n' "$tls_dir/ca.pem" >> "$GITHUB_ENV"
       - name: Run shared server verifier
         uses: ./.github/actions/package-verify
         with:
