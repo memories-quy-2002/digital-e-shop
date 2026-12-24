@@ -110,7 +110,7 @@
         "ioredis": "^6.2.0",
         "jsonwebtoken": "^9.0.3",
         "multer": "2.5.0",
-        "mysql2": "^3.27.0",
+        "mysql2": "3.26.6",
         "pino": "^10.4.0",
         "reflect-metadata": "^0.2.2",
         "resend": "6.48.0",
