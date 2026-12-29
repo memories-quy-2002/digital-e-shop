@@ -8,7 +8,7 @@
 
 Discover products, compare options, place orders, and manage the operations behind every purchase.
 
-[**Live Storefront**](https://digital-e.vercel.app) &nbsp;·&nbsp; [**Explore the Demo**](./docs/DEMO.md) &nbsp;·&nbsp; [**Architecture**](./docs/ARCHITECTURE.md) &nbsp;·&nbsp; [**API Guide**](./docs/API.md)
+[**Live Storefront**](https://digital-e.vercel.app) &nbsp;·&nbsp; [**Explore the Demo**](./docs/DEMO.md) &nbsp;·&nbsp; [**Reviewer quickstart**](./docs/REVIEWER.md) &nbsp;·&nbsp; [**Architecture**](./docs/ARCHITECTURE.md) &nbsp;·&nbsp; [**API Guide**](./docs/API.md)
 
 **Behind the build:** [Read the Digital-E engineering case study ↗](https://www.nguyenmanhphuquy.info/case-studies/digital-e-shop/) &nbsp;·&nbsp; [Explore my software engineering portfolio ↗](https://www.nguyenmanhphuquy.info/)
 
