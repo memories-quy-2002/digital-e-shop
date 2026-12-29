@@ -8,6 +8,12 @@ import { OrdersRepository } from "../orders.repository";
 import { NestOrdersService } from "../orders.service";
 import { NestOrdersCancellationService } from "../orders-cancellation.service";
 import { CheckoutReservationRepository } from "../checkout-reservation.repository";
+import { CheckoutReservationService, ExistingPayOSAttemptReplayError } from "../checkout-reservation.service";
+import { PaymentAttemptRepository } from "../../payments/payment-attempt.repository";
+import { PaymentAttemptService } from "../../payments/payment-attempt.service";
+import { PaymentReconciliationRepository } from "../../payments/payment-reconciliation.repository";
+import { PaymentReconciliationService } from "../../payments/payment-reconciliation.service";
+import { deliveryCheckout } from "../../shipping/__tests__/checkout-fixture";
 import { PromotionsRepository } from "../../promotions/promotions.repository";
 import { ProductAttributesRepository } from "../../products/product-attributes.repository";
 import { ShippingRepository } from "../../shipping/shipping.repository";
@@ -51,6 +57,26 @@ function buildOrdersService() {
     );
 
     return { ordersService, orderTimelineService, inventoryService, notificationsService };
+}
+
+function checkoutFixture(productId: number) {
+    const attempts = new PaymentAttemptService(new PaymentAttemptRepository());
+    const quote = {
+        validateQuote: vi.fn().mockResolvedValue({
+            pricing: { itemsSubtotal: 10, merchandiseDiscount: 0, shippingFee: 0, payableTotal: 10 },
+            delivery: { provider: "INTERNAL", address: deliveryCheckout.deliveryAddress },
+        }),
+    };
+    const reservations = new CheckoutReservationService(
+        new CheckoutReservationRepository(), new PromotionsRepository(), quote as never,
+        undefined, attempts, { enqueue: vi.fn() } as never,
+    );
+    const cart = (uid: string) => ({
+        uid, authoritativeCart: [{ product_id: productId, product_name: "Test item", quantity: 1, price: 10 }],
+        authoritativeTotalPrice: 10, discount: 0, shippingAddress: "Test address",
+        deliveryCheckout: { ...deliveryCheckout, quoteIdentity: { kind: "authenticated" as const, userId: uid } },
+    });
+    return { attempts, reservations, cart };
 }
 
 describe("orders database integration", () => {
@@ -116,6 +142,72 @@ describe("orders database integration", () => {
             [productName],
         );
         expect(rows).toHaveLength(0);
+    });
+
+    it("integration allows only one last-unit reservation until its deadline passes", async () => {
+        const productId = await createTestProduct("last-unit", 1);
+        const { reservations, cart } = checkoutFixture(productId);
+        const results = await Promise.allSettled([owner, attacker].map(user => reservations.reserveInventory(cart(user.id))));
+        const winners = results.filter(result => result.status === "fulfilled");
+        expect(winners).toHaveLength(1);
+        expect(results.find(result => result.status === "rejected")?.reason).toMatchObject({
+            statusCode: 409, details: { productId, availableStock: 0 },
+        });
+        expect(await reservations.getAvailableQuantity(productId)).toBe(0);
+        await integrationPool.execute(
+            "UPDATE pending_checkouts SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 SECOND WHERE id = ?",
+            [winners[0].value.pendingCheckoutId],
+        );
+        expect(await reservations.getAvailableQuantity(productId)).toBe(1);
+        await reservations.reserveInventory(cart(owner.id));
+        expect(await reservations.getAvailableQuantity(productId)).toBe(0);
+    });
+
+    it("integration processes concurrent PayOS deliveries and a later replay exactly once", async () => {
+        const productId = await createTestProduct("payos-replay", 1);
+        const { reservations, attempts, cart } = checkoutFixture(productId);
+        const { ordersService, notificationsService } = buildOrdersService();
+        const reconciliation = new PaymentReconciliationService(
+            new PaymentReconciliationRepository(), ordersService, undefined, attempts,
+        );
+        const input = cart(owner.id);
+        const claim = { owner: input.deliveryCheckout.quoteIdentity, idempotencyKey: integrationPrefix, request: input };
+        const { paymentAttempt, pendingCheckoutId } = await reservations.reservePayOSInventory(input, claim);
+        const data = {
+            orderCode: Number(paymentAttempt.providerOrderCode), paymentLinkId: integrationPrefix,
+            amount: 10, currency: "VND", reference: integrationPrefix, code: "00",
+        };
+        try {
+            await expect(reservations.reservePayOSInventory(input, claim)).rejects.toBeInstanceOf(ExistingPayOSAttemptReplayError);
+            const deliver = () => reconciliation.handleVerifiedPayOSWebhook({ data });
+            const results = await Promise.all([deliver(), deliver()]);
+            const processed = results.filter(result => result.kind === "processed");
+            expect(processed).toHaveLength(1);
+            // A racing delivery can see a live lease or the committed terminal state.
+            expect(results.some(result => result.kind === "retryable" || result.kind === "duplicate")).toBe(true);
+            await expect(deliver()).resolves.toMatchObject({ kind: "duplicate", httpStatus: 200, eventId: processed[0].eventId });
+            const [rows] = await integrationPool.execute<RowDataPacket[]>(
+                `SELECT a.order_id, a.payment_state, a.order_state, pc.status, p.stock, oi.quantity,
+                        op.status AS ledger_status, op.currency, e.attempt_count, e.status AS event_status
+                 FROM payment_attempts a JOIN pending_checkouts pc ON pc.id = a.pending_checkout_id
+                 JOIN order_items oi ON oi.order_id = a.order_id JOIN products p ON p.id = oi.product_id
+                 JOIN order_payments op ON op.order_id = a.order_id
+                 JOIN payment_webhook_events e ON e.order_code = a.provider_order_code
+                 WHERE pc.id = ? AND p.id = ?`, [pendingCheckoutId, productId],
+            );
+            expect(rows).toEqual([{
+                order_id: processed[0].orderId, payment_state: "PAID", order_state: "CREATED",
+                status: "CONSUMED", stock: 0, quantity: 1, ledger_status: "paid", currency: "VND",
+                attempt_count: 1, event_status: "PROCESSED",
+            }]);
+            expect(notificationsService.notifyOrderPlaced).toHaveBeenCalledTimes(1);
+        } finally {
+            await integrationPool.execute("DELETE FROM payment_webhook_events WHERE payment_link_id = ?", [data.paymentLinkId]);
+            await integrationPool.execute("DELETE FROM payment_attempt_observations WHERE attempt_id = ?", [paymentAttempt.id]);
+            await integrationPool.execute("DELETE FROM payment_attempts WHERE id = ?", [paymentAttempt.id]);
+            await integrationPool.execute("DELETE FROM shipments WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [owner.id]);
+            await integrationPool.execute("DELETE FROM cod_settlements WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [owner.id]);
+        }
     });
 
     it("integration excludes the paid checkout's expired hold but preserves other active inventory holds", async () => {

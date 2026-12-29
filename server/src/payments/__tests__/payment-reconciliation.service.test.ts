@@ -25,7 +25,7 @@ describe("PaymentReconciliationRepository", () => {
         const repository = new PaymentReconciliationRepository();
         await expect(repository.claimWebhookEvent(tx as never, { provider: "payos", eventKey: "event-1", eventType: "PAYMENT_SUCCESS", payloadHash: "hash-1", normalizedPayload: { orderCode: 123456 }, orderCode: 123456, paymentLinkId: "link-123", amount: 250000, currency: "VND" })).resolves.toEqual({ inserted: true, eventId: 7, status: "RECEIVED", payloadHashMatches: true, attemptCount: 0 });
 
-        const duplicate = buildTx(vi.fn().mockResolvedValueOnce({ affectedRows: 0 }).mockResolvedValueOnce([{ id: 7, status: "PROCESSED", payload_hash: "hash-1" }]));
+        const duplicate = buildTx(vi.fn().mockResolvedValueOnce({ affectedRows: 1 }).mockResolvedValueOnce([{ id: 7, status: "PROCESSED", payload_hash: "hash-1" }]));
         await expect(repository.claimWebhookEvent(duplicate as never, { provider: "payos", eventKey: "event-1", eventType: "PAYMENT_SUCCESS", payloadHash: "hash-1", normalizedPayload: { orderCode: 123456 } })).resolves.toMatchObject({ inserted: false, eventId: 7, status: "PROCESSED", payloadHashMatches: true, attemptCount: 0 });
         expect(duplicate.query.mock.calls[0][0]).toContain("ON DUPLICATE KEY UPDATE");
     });
@@ -80,7 +80,7 @@ describe("PaymentReconciliationRepository", () => {
 
     it("does not reclaim a fresh PROCESSING event", async () => {
         const tx = buildTx(vi.fn()
-            .mockResolvedValueOnce({ affectedRows: 0 })
+            .mockResolvedValueOnce({ affectedRows: 1 })
             .mockResolvedValueOnce([{
                 id: 7,
                 status: "PROCESSING",
