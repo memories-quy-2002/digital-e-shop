@@ -188,7 +188,7 @@ describe("catalog request reliability", () => {
         return Promise.reject(new Error("503"));
       });
       renderCatalog(locale, "/shops?categories=Laptop&sortBy=price-desc");
-      expect(await screen.findByRole("alert")).toHaveTextContent(title);
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(title));
       expect(
         screen.queryByText("No products match these filters."),
       ).not.toBeInTheDocument();

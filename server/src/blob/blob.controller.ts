@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Query, UseGuards, UseInterceptors, UploadedFile, HttpCode, HttpException } from "@nestjs/common";
+import { Controller, Post, Query, UseGuards, UseInterceptors, UploadedFile, HttpCode, HttpException } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { AuthGuard } from "../guards/auth.guard";
 import { Roles, RolesGuard } from "../guards/roles.guard";
@@ -11,7 +11,9 @@ import { createHttpException } from "#src/core/errors/http-exception";
 export class BlobController {
     constructor(private readonly blobService: NestBlobService) {}
 
-    @Get("health")
+    @Post("health")
+    @UseGuards(AuthGuard, RolesGuard)
+    @Roles("admin")
     @HttpCode(HTTP_STATUS.OK)
     async blobHealthCheck(@Query("cleanup") cleanup?: string) {
         try {

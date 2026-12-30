@@ -3008,9 +3008,10 @@
         },
 
         "/api/blob/health": {
-            "get": {
+            "post": {
                 "tags": ["Blob"],
-                "summary": "Check Vercel Blob storage health",
+                "summary": "Check Vercel Blob storage health (admin, CSRF required)",
+                "security": [{ "cookieAuth": [] }],
                 "responses": {
                     "200": { "description": "Blob is reachable" },
                     "503": { "description": "Blob not configured or unreachable" }

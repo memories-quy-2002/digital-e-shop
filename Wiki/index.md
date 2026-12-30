@@ -4,7 +4,7 @@ This Wiki records durable Digital-E understanding for maintainers and AI agents.
 
 **Project summary:** Digital-E is an electronics commerce platform with independent React/Vite and NestJS packages. MySQL is the primary runtime database; Prisma provides a partial typed projection and migration layer. Firebase is the only auth provider. Fulfillment uses internal routes and scheduled staff assignments without GPS tracking.
 
-**Last updated:** 2026-11-15
+**Last updated:** 2026-12-29
 
 Current capabilities cover guest/authenticated checkout, PayOS/COD in VND, inventory reservations, internal delivery, after-sales, transactional email, loyalty, support, catalog, admin operations, and observability. See [[overview]], [[commerce-journey]], [[vnd-payment-operations]], and the domain pages below. Historical GHN records remain read-only and do not trigger provider calls or delivery changes.
 

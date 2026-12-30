@@ -151,3 +151,4 @@ Format: `YYYY-MM-DD — <author> — <what changed>`
 - 2026-11-15 - Codex - Reverse-geocoded checkout map pins into the delivery-address field, kept the Geoapify key server-side, and documented the address lookup API in the shipping guide and API reference.
 - 2026-11-15 - ChatGPT - Added opt-in InnoDB deadlock/lock-wait transaction retries for idempotent cart merging, transaction slow-query timing, scoped aggregate projections for bounded catalog reads, and database concurrency/performance conventions; kept provider/payment retries isolated.
 - 2026-11-15 - Codex - Corrected Wiki dependency and transactional-email descriptions, shortened the index and architecture layout, and removed a duplicate architecture link.
+- 2026-12-29 - Restricted the Blob write probe to authenticated administrators with CSRF protection. See [[authentication-and-email-verification]].
