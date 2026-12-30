@@ -17,6 +17,8 @@ import { deliveryCheckout } from "../../shipping/__tests__/checkout-fixture";
 import { PromotionsRepository } from "../../promotions/promotions.repository";
 import { ProductAttributesRepository } from "../../products/product-attributes.repository";
 import { ShippingRepository } from "../../shipping/shipping.repository";
+import { TasksRepository } from "../../operations/tasks.repository";
+import { TasksService } from "../../operations/tasks.service";
 import {
     cleanupTestData,
     closeIntegrationPools,
@@ -207,6 +209,95 @@ describe("orders database integration", () => {
             await integrationPool.execute("DELETE FROM payment_attempts WHERE id = ?", [paymentAttempt.id]);
             await integrationPool.execute("DELETE FROM shipments WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [owner.id]);
             await integrationPool.execute("DELETE FROM cod_settlements WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [owner.id]);
+        }
+    });
+
+    it("integration preserves the paid review and hold when a late PayOS receipt races a cancellation lookup", async () => {
+        const customer = await createTestUser("payos-late");
+        const productId = await createTestProduct("payos-late", 1);
+        const { reservations, attempts, cart } = checkoutFixture(productId);
+        const { ordersService } = buildOrdersService();
+        const input = cart(customer.id);
+        const receiptReference = `${integrationPrefix}-late`;
+        const { paymentAttempt, pendingCheckoutId } = await reservations.reservePayOSInventory(input, {
+            owner: input.deliveryCheckout.quoteIdentity, idempotencyKey: receiptReference, request: input,
+        });
+        const data = {
+            orderCode: Number(paymentAttempt.providerOrderCode), paymentLinkId: receiptReference,
+            amount: 10, currency: "VND", reference: receiptReference, code: "00",
+        };
+        const lookupStarted = Promise.withResolvers<void>();
+        const releaseLookup = Promise.withResolvers<void>();
+        // Pause only the external PayOS boundary while the webhook commits on real MySQL.
+        const getPaymentLink = vi.fn(async () => {
+            lookupStarted.resolve();
+            await releaseLookup.promise;
+            return { ...data, amountPaid: 0, status: "CANCELLED" };
+        });
+        const reconciliation = new PaymentReconciliationService(
+            new PaymentReconciliationRepository(), ordersService, { getPaymentLink } as never,
+            attempts, new TasksService(new TasksRepository()),
+        );
+        const taskInput = { pendingCheckoutId, attemptId: paymentAttempt.id };
+        let cancellation: ReturnType<typeof reconciliation.cancelPendingCheckoutForTask> | undefined;
+
+        try {
+            expect(await reservations.getAvailableQuantity(productId)).toBe(0);
+            await expect(reconciliation.requestOwnedCancellation(paymentAttempt.id, input.deliveryCheckout.quoteIdentity))
+                .resolves.toMatchObject({ accepted: true, orderId: null });
+            cancellation = reconciliation.cancelPendingCheckoutForTask(taskInput);
+            await Promise.race([
+                lookupStarted.promise,
+                cancellation.then(() => { throw new Error("Cancellation ended before the PayOS lookup"); }),
+            ]);
+            expect(getPaymentLink).toHaveBeenCalledTimes(1);
+            expect(getPaymentLink).toHaveBeenCalledWith({ orderCode: data.orderCode });
+
+            const late = await reconciliation.handleVerifiedPayOSWebhook({ data });
+            expect(late).toMatchObject({ kind: "mismatch", httpStatus: 200 });
+            releaseLookup.resolve();
+            await expect(cancellation).resolves.toMatchObject({ outcome: "MISMATCH" });
+            await expect(reconciliation.handleVerifiedPayOSWebhook({ data }))
+                .resolves.toMatchObject({ kind: "duplicate", httpStatus: 200, eventId: late.eventId });
+
+            const [rows] = await integrationPool.execute<RowDataPacket[]>(
+                `SELECT a.order_id, a.payment_state, a.order_state, a.resolution_state,
+                        a.verified_received_amount_vnd, pc.status, pc.consumed_at, r.quantity, p.stock,
+                        e.status AS event_status, e.attempt_count,
+                        (SELECT COUNT(*) FROM orders o WHERE o.user_id = pc.user_id) AS order_count,
+                        (SELECT COUNT(*) FROM order_payments op JOIN orders o ON o.id = op.order_id
+                         WHERE o.user_id = pc.user_id) AS ledger_count,
+                        (SELECT COUNT(*) FROM payment_attempt_observations obs
+                         WHERE obs.attempt_id = a.id AND obs.source = 'WEBHOOK') AS webhook_count,
+                        (SELECT COUNT(*) FROM operations_tasks t WHERE t.kind = 'PAYOS_RECONCILE'
+                         AND t.business_key = CONCAT('payos:', a.id, ':webhook:', e.id, ':0')) AS recovery_count
+                 FROM payment_attempts a JOIN pending_checkouts pc ON pc.id = a.pending_checkout_id
+                 JOIN inventory_reservations r ON r.pending_checkout_id = pc.id
+                 JOIN products p ON p.id = r.product_id
+                 JOIN payment_webhook_events e ON e.order_code = a.provider_order_code
+                 WHERE a.id = ? AND p.id = ?`, [paymentAttempt.id, productId],
+            );
+            expect(rows).toHaveLength(1);
+            expect(rows[0]).toMatchObject({
+                order_id: null, payment_state: "PAID", order_state: "REVIEW_REQUIRED", resolution_state: "OPEN",
+                status: "PENDING", consumed_at: null, quantity: 1, stock: 1,
+                event_status: "MISMATCH", attempt_count: 1,
+            });
+            expect(Number(rows[0].verified_received_amount_vnd)).toBe(10);
+            expect(Number(rows[0].order_count)).toBe(0);
+            expect(Number(rows[0].ledger_count)).toBe(0);
+            expect(Number(rows[0].webhook_count)).toBe(1);
+            expect(Number(rows[0].recovery_count)).toBe(1);
+            expect(await reservations.getAvailableQuantity(productId)).toBe(0);
+        } finally {
+            releaseLookup.resolve();
+            await cancellation?.catch(() => undefined);
+            await integrationPool.execute("DELETE FROM operations_tasks WHERE business_key LIKE ?", [`payos:${paymentAttempt.id}:%`]);
+            await integrationPool.execute("DELETE FROM payment_webhook_events WHERE payment_link_id = ?", [receiptReference]);
+            await integrationPool.execute("DELETE FROM payment_attempt_observations WHERE attempt_id = ?", [paymentAttempt.id]);
+            await integrationPool.execute("DELETE FROM payment_attempts WHERE id = ?", [paymentAttempt.id]);
+            await integrationPool.execute("DELETE FROM shipments WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [customer.id]);
+            await integrationPool.execute("DELETE FROM cod_settlements WHERE order_id IN (SELECT id FROM orders WHERE user_id = ?)", [customer.id]);
         }
     });
 
