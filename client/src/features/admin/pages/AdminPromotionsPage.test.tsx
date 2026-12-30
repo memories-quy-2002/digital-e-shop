@@ -1,7 +1,8 @@
 import React, { useEffect } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider, useLocale } from "../../../context/LocaleContext";
+import { loadAdminDictionary } from "../../../i18n";
 import AdminPromotionsPage from "./AdminPromotionsPage";
 
 const mocks = vi.hoisted(() => ({
@@ -41,6 +42,10 @@ const renderAdminPage = () => render(
 );
 
 describe("AdminPromotionsPage loyalty reward cost", () => {
+    beforeAll(async () => {
+        await loadAdminDictionary("en");
+    });
+
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.fetchPromotions.mockResolvedValue([]);

@@ -73,16 +73,17 @@ describe("DeliveryQuoteForm", () => {
             latitude: 10.79,
             longitude: 106.71,
         });
-        const { container } = render(<DeliveryQuoteForm cart={cart} discountCode="SAVE" guest onQuoteChange={onQuoteChange} />);
+        render(<DeliveryQuoteForm cart={cart} discountCode="SAVE" guest onQuoteChange={onQuoteChange} />);
 
         fireEvent.change(screen.getByLabelText("shipping.recipientName"), { target: { value: "Guest Buyer" } });
         fireEvent.change(screen.getByLabelText("shipping.recipientPhone"), { target: { value: "0901234567" } });
-        fireEvent.change(screen.getByLabelText("shipping.deliveryAddress"), { target: { value: "12 Main Street, HCMC" } });
+        fireEvent.change(screen.getByLabelText("shipping.deliveryAddress"), { target: { value: "Old address typed by customer" } });
         fireEvent.click(await screen.findByText("shipping.locationManualAdjust"));
-        await screen.findByRole("button", { name: "Choose destination pin" });
-        fireEvent.click(screen.getByRole("button", { name: "Choose destination pin" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Choose destination pin" }));
         await waitFor(() => expect(screen.getByLabelText("shipping.deliveryAddress")).toHaveValue("12 Main Street, HCMC"));
-        fireEvent.click(screen.getByRole("button", { name: "shipping.getQuote" }));
+        const quoteButton = screen.getByRole("button", { name: "shipping.getQuote" });
+        await waitFor(() => expect(quoteButton).toBeEnabled());
+        fireEvent.click(quoteButton);
 
         await waitFor(() => expect(shippingApi.requestInternalDeliveryQuote).toHaveBeenCalledWith({
             address: {
@@ -99,9 +100,10 @@ describe("DeliveryQuoteForm", () => {
             cart,
         }, true));
         expect(shippingApi.reverseDeliveryAddressLocation).toHaveBeenCalledWith({ latitude: 10.79, longitude: 106.71, locale: "vi" });
-        expect(container.querySelector(".shipping-quote__result")).toHaveTextContent("shipping.roadDistance");
-        expect(screen.getByRole("status")).toHaveTextContent("shipping.quoteSuccess");
-        expect(screen.getByText("4.3 km")).toBeInTheDocument();
+        expect(await screen.findByText("shipping.quoteSuccess")).toBeInTheDocument();
+        const result = screen.getByRole("status");
+        expect(result).toHaveTextContent("shipping.roadDistance");
+        expect(result).toHaveTextContent("4.3 km");
         expect(onQuoteChange).toHaveBeenLastCalledWith(quote.address, quote);
     });
 

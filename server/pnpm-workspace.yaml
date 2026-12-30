@@ -8,6 +8,7 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - tsx@4.22.4
 overrides:
+  '@nestjs/platform-express>multer': 2.5.0
   '@prisma/adapter-mariadb>mariadb': 3.4.7
   'prisma>mysql2': 3.26.6
   '@prisma/config>deepmerge-ts': 8.0.0
