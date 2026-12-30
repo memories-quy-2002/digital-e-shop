@@ -1,5 +1,6 @@
 import mysql, { type Pool, type PoolConnection, type ResultSetHeader, type RowDataPacket } from "mysql2/promise";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PaymentAttemptRepository } from "../payment-attempt.repository";
 import { PaymentAttemptService } from "../payment-attempt.service";
@@ -39,7 +40,10 @@ integration("payment attempt MySQL integration", () => {
     const service = new PaymentAttemptService(new PaymentAttemptRepository());
 
     beforeAll(async () => {
-        pool = mysql.createPool(databaseUrl!);
+        const caPath = process.env.DB_SSL_CA_PATH;
+        pool = caPath
+            ? mysql.createPool({ uri: databaseUrl!, ssl: { ca: readFileSync(caPath, "utf8") } })
+            : mysql.createPool(databaseUrl!);
         connection = await pool.getConnection();
         const [result] = await connection.execute<ResultSetHeader>(
             `INSERT INTO pending_checkouts
