@@ -96,7 +96,7 @@ document at `/api/openapi.json` defines this shared error schema.
 | GET | /api/health | API health check |
 | GET | /api/health/live | Liveness probe; confirms the API process responds |
 | GET | /api/health/ready | Readiness probe; checks required database connectivity and returns 503 when unavailable |
-| GET | /api/blob/health | Blob storage health check |
+| POST | /api/blob/health | Admin storage write probe. Requires session and CSRF token. |
 | GET | /api/products | Browse the catalog |
 | GET | /api/products/:id | Read one product |
 | GET | /api/products/search | Search products |
