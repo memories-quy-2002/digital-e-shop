@@ -65,3 +65,7 @@ Customers submit a new address through the client Firebase verifyBeforeUpdateEma
 - Password reset: client/src/services/firebase.ts and client/src/features/auth/pages/ResetPasswordPage.tsx
 - Email change: client/src/services/firebase.ts and client/src/features/users/pages/CustomerAccountPage.tsx
 - Auth guard and return target: client/src/features/auth/components/withSessionCheck.tsx and client/src/features/auth/authRedirect.ts
+
+## Storage diagnostics
+
+The Blob health probe writes a temporary object. Run it with an administrator session and CSRF token using POST /api/blob/health.

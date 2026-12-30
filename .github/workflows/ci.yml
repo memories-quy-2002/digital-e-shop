@@ -42,6 +42,7 @@ jobs:
           MYSQL_PASSWORD: ci_password
         ports:
           - 3306:3306
+          - 3307:3306
         options: >-
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uci_user -pci_password"
           --health-interval=10s
@@ -104,6 +105,23 @@ jobs:
         with:
           context: server
           source-directory: .
+      - name: Test Payment Attempt on a separate disposable schema
+        if: github.event_name == 'pull_request'
+        shell: bash
+        working-directory: server
+        env:
+          MYSQL_SERVICE_ID: ${{ job.services.mysql.id }}
+          PAYMENT_ATTEMPT_TEST_DATABASE_URL: mysql://ci_payment:ci_payment_password@127.0.0.1:3307/payment_attempt_ci
+        run: |
+          set -euo pipefail
+          docker exec -i "$MYSQL_SERVICE_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' <<'SQL'
+          CREATE DATABASE payment_attempt_ci;
+          CREATE USER 'ci_payment'@'%' IDENTIFIED BY 'ci_payment_password';
+          GRANT SELECT, INSERT, UPDATE, DELETE ON payment_attempt_ci.* TO 'ci_payment'@'%';
+          SQL
+          docker exec "$MYSQL_SERVICE_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump -uroot --no-data --no-tablespaces --set-gtid-purged=OFF retail_p0_test' |
+            docker exec -i "$MYSQL_SERVICE_ID" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot payment_attempt_ci'
+          pnpm exec vitest run --config vitest.integration.config.ts --reporter verbose src/payments/__tests__/payment-attempt.integration.test.ts
   production-migrate:
     name: production-migrate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

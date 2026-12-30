@@ -122,7 +122,14 @@ export class PaymentReconciliationRepository {
                 return { inserted: false, eventId: Number(event.id), status: PAYMENT_WEBHOOK_EVENT_STATUS.PROCESSING, payloadHashMatches: true, attemptCount: attemptCount + 1, reclaimed: true };
             }
         }
-        return { inserted: result.affectedRows === 1, eventId: Number(event.id), status: event.status, payloadHashMatches: matches, attemptCount, ...(matches && event.status === PAYMENT_WEBHOOK_EVENT_STATUS.PROCESSING ? { reclaimed: false } : {}), ...(matches ? {} : { conflict: true }) };
+        // With FOUND_ROWS, a duplicate no-op upsert also reports one affected row.
+        // Only a new claim starts in RECEIVED before this transaction transitions it.
+        const inserted = event.status === "RECEIVED" && matches && result.affectedRows === 1;
+        return {
+            inserted, eventId: Number(event.id), status: event.status, payloadHashMatches: matches, attemptCount,
+            ...(matches && event.status === PAYMENT_WEBHOOK_EVENT_STATUS.PROCESSING ? { reclaimed: false } : {}),
+            ...(matches ? {} : { conflict: true }),
+        };
     }
 
     async completeWebhookEvent(tx: TransactionContext, eventId: number, status: string, error: string | null, guard: WebhookCompletionGuard): Promise<boolean> {
